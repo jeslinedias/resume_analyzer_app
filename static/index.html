@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Resume Matcher &amp; In-Flight AI Analyzer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, sans-serif; }
+    .badge-strong { background: #dcfce7; color: #166534; }
+    .badge-partial { background: #fef9c3; color: #854d0e; }
+    .badge-gap { background: #fee2e2; color: #991b1b; }
+    .score-ring { transition: stroke-dashoffset 0.6s ease; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Header -->
+  <header class="bg-slate-900 text-white shadow-sm">
+    <div class="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">Resume Matcher &amp; In-Flight AI Analyzer</h1>
+        <p class="text-xs text-slate-300">Powered by your local FastAPI backend &amp; Gemini API • Export to DOCX, PDF &amp; Google Docs</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-slate-700 text-slate-200">Checking backend…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-6 py-6 space-y-6">
+    <!-- AI Connection Settings Bar -->
+    <section class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-end gap-4">
+      <div class="flex-1 min-w-[260px]">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Gemini API Key (optional if set in <code>.env</code>)</label>
+        <input id="apiKeyInput" type="password" placeholder="AIza... (stored only in your browser session)"
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+      </div>
+      <div class="w-56">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Model</label>
+        <select id="modelSelect" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600">
+          <option value="gemini-2.5-flash">gemini-2.5-flash (Fast)</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro (Deep)</option>
+        </select>
+      </div>
+      <div class="w-56">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Export File Name</label>
+        <input id="exportName" type="text" value="Tailored_Resume"
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+      </div>
+    </section>
+
+    <!-- Inputs Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Resume Input -->
+      <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wide">1. Your Resume</h2>
+          <label class="cursor-pointer text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-lg border border-blue-200">
+            Upload PDF / DOCX / TXT
+            <input id="resumeFile" type="file" accept=".pdf,.docx,.txt,.md" class="hidden" />
+          </label>
+        </div>
+        <div id="uploadInfo" class="text-xs text-slate-500 hidden"></div>
+        <textarea id="resumeText" rows="14" placeholder="Upload a resume file above or paste your resume text here…"
+          class="w-full rounded-lg border border-slate-300 p-3 text-xs font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+      </div>
+
+      <!-- JD Input -->
+      <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wide">2. Target Job Description</h2>
+          <button id="clearBtn" type="button" class="text-xs text-slate-500 hover:text-slate-700">Clear</button>
+        </div>
+        <textarea id="jdText" rows="14" placeholder="Paste the full target job description here…"
+          class="w-full rounded-lg border border-slate-300 p-3 text-xs font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+      </div>
+    </section>
+
+    <!-- Action Bar -->
+    <section class="flex flex-wrap items-center justify-between gap-4">
+      <button id="analyzeBtn" type="button"
+        class="bg-blue-700 hover:bg-blue-800 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm text-sm transition disabled:opacity-50">
+        Run In-Flight AI Analysis
+      </button>
+      <div id="streamStatus" class="text-xs text-slate-600 font-medium"></div>
+    </section>
+
+    <!-- Live In-Flight Stream Console -->
+    <section id="streamBox" class="hidden bg-slate-900 text-emerald-300 rounded-xl p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-semibold uppercase tracking-wide text-slate-300">In-Flight AI Stream</span>
+        <span id="streamSpinner" class="text-xs text-amber-300 animate-pulse">Streaming…</span>
+      </div>
+      <pre id="streamLog" class="text-[11px] font-mono max-h-40 overflow-y-auto whitespace-pre-wrap"></pre>
+    </section>
+
+    <!-- Results Dashboard -->
+    <section id="resultsSection" class="hidden space-y-6">
+      <!-- Score Overview -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col items-center justify-center">
+          <div class="relative w-24 h-24">
+            <svg class="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="42" stroke="#e2e8f0" stroke-width="10" fill="none" />
+              <circle id="scoreCircle" cx="50" cy="50" r="42" stroke="#1d4ed8" stroke-width="10" fill="none"
+                stroke-dasharray="264" stroke-dashoffset="264" stroke-linecap="round" class="score-ring" />
+            </svg>
+            <span id="overallScore" class="absolute inset-0 flex items-center justify-center text-2xl font-bold text-slate-900">0%</span>
+          </div>
+          <p class="text-xs font-semibold text-slate-600 mt-2">Overall Match</p>
+        </div>
+
+        <div class="md:col-span-3 bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between gap-3">
+          <p id="summaryVerdict" class="text-sm text-slate-700 leading-relaxed"></p>
+          <div class="grid grid-cols-3 gap-4 text-center pt-2 border-t border-slate-100">
+            <div>
+              <p id="scoreReq" class="text-lg font-bold text-blue-700">0%</p>
+              <p class="text-[11px] text-slate-500">Required Qualifications</p>
+            </div>
+            <div>
+              <p id="scoreKw" class="text-lg font-bold text-indigo-700">0%</p>
+              <p class="text-[11px] text-slate-500">Keywords &amp; ATS</p>
+            </div>
+            <div>
+              <p id="scoreLead" class="text-lg font-bold text-emerald-700">0%</p>
+              <p class="text-[11px] text-slate-500">Leadership &amp; Scope</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Requirement Matrix -->
+      <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm overflow-x-auto">
+        <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide mb-3">Requirement Match Matrix</h3>
+        <table class="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-slate-500">
+              <th class="py-2 pr-4">Requirement</th>
+              <th class="py-2 pr-4 w-28">Status</th>
+              <th class="py-2 pr-4 w-16">Score</th>
+              <th class="py-2">Evidence / Gap</th>
+            </tr>
+          </thead>
+          <tbody id="matrixBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+
+      <!-- Keywords & Gaps -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
+          <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">Strengths &amp; Keywords</h3>
+          <ul id="strengthsList" class="list-disc pl-5 text-xs text-slate-700 space-y-1"></ul>
+          <div class="pt-2">
+            <p class="text-[11px] font-semibold text-emerald-700 mb-1">Matched Keywords</p>
+            <div id="matchedKw" class="flex flex-wrap gap-1.5"></div>
+          </div>
+          <div class="pt-2">
+            <p class="text-[11px] font-semibold text-red-700 mb-1">Missing Keywords</p>
+            <div id="missingKw" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
+          <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">Gap Analysis &amp; Fixes</h3>
+          <div id="gapsList" class="space-y-2.5 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Tailored Resume Editor & Multi-Format Export -->
+      <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">Tailored ATS-Ready Resume (Editable)</h3>
+            <p class="text-xs text-slate-500">Edit the generated Markdown below before downloading in any format.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="exportFile('docx')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-sm">
+              Download DOCX
+            </button>
+            <button onclick="exportFile('pdf')" class="bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-sm">
+              Download PDF
+            </button>
+            <button onclick="exportFile('gdoc')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-sm">
+              Download for Google Docs (.html)
+            </button>
+          </div>
+        </div>
+        <textarea id="tailoredMarkdown" rows="20"
+          class="w-full rounded-lg border border-slate-300 p-4 text-xs font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+        <p class="text-[11px] text-slate-500">
+          <strong>Google Docs Tip:</strong> Upload the downloaded <code>_GDoc.html</code> file to Google Drive, right-click it, and choose <em>Open with → Google Docs</em> to preserve headings, navy dividers, and bullet formatting cleanly.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const statusBadge = document.getElementById("connStatus");
+    const resumeFile = document.getElementById("resumeFile");
+    const uploadInfo = document.getElementById("uploadInfo");
+    const resumeText = document.getElementById("resumeText");
+    const jdText = document.getElementById("jdText");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const streamStatus = document.getElementById("streamStatus");
+    const streamBox = document.getElementById("streamBox");
+    const streamLog = document.getElementById("streamLog");
+    const streamSpinner = document.getElementById("streamSpinner");
+    const resultsSection = document.getElementById("resultsSection");
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/api/health");
+        const data = await res.json();
+        if (data.has_env_key) {
+          statusBadge.textContent = "Backend Ready • .env Key Loaded";
+          statusBadge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-600 text-white";
+        } else {
+          statusBadge.textContent = "Backend Ready • Enter API Key";
+          statusBadge.className = "text-xs px-2.5 py-1 rounded-full bg-amber-500 text-white";
+        }
+        if (data.default_model) {
+          document.getElementById("modelSelect").value = data.default_model;
+        }
+      } catch {
+        statusBadge.textContent = "Backend Offline";
+        statusBadge.className = "text-xs px-2.5 py-1 rounded-full bg-red-600 text-white";
+      }
+    }
+    checkHealth();
+
+    resumeFile.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      uploadInfo.classList.remove("hidden");
+      uploadInfo.textContent = `Extracting text from ${file.name}…`;
+      try {
+        const res = await fetch("/api/extract-resume", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Extraction failed");
+        resumeText.value = data.text;
+        uploadInfo.textContent = `Loaded ${data.filename} (${data.chars.toLocaleString()} characters)`;
+      } catch (err) {
+        uploadInfo.textContent = `Error: ${err.message}`;
+      }
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      jdText.value = "";
+    });
+
+    analyzeBtn.addEventListener("click", async () => {
+      const rText = resumeText.value.trim();
+      const jText = jdText.value.trim();
+      if (!rText || !jText) {
+        alert("Please provide both your resume text and the target job description.");
+        return;
+      }
+      analyzeBtn.disabled = true;
+      streamBox.classList.remove("hidden");
+      streamLog.textContent = "";
+      streamSpinner.textContent = "Streaming…";
+      streamSpinner.classList.add("animate-pulse");
+      streamStatus.textContent = "Connecting to AI…";
+
+      try {
+        const res = await fetch("/api/analyze-stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            resume_text: rText,
+            job_description: jText,
+            api_key: document.getElementById("apiKeyInput").value.trim() || null,
+            model: document.getElementById("modelSelect").value,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || "Request failed");
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const evt = JSON.parse(line);
+            if (evt.type === "status") {
+              streamStatus.textContent = evt.message;
+            } else if (evt.type === "chunk") {
+              streamLog.textContent += evt.delta;
+              streamLog.scrollTop = streamLog.scrollHeight;
+            } else if (evt.type === "result") {
+              renderResults(evt.data);
+              streamStatus.textContent = "Analysis complete!";
+              streamSpinner.textContent = "Done";
+              streamSpinner.classList.remove("animate-pulse");
+            } else if (evt.type === "error") {
+              throw new Error(evt.message);
+            }
+          }
+        }
+      } catch (err) {
+        streamStatus.textContent = `Error: ${err.message}`;
+        streamSpinner.textContent = "Failed";
+        streamSpinner.classList.remove("animate-pulse");
+      } finally {
+        analyzeBtn.disabled = false;
+      }
+    });
+
+    function renderResults(d) {
+      resultsSection.classList.remove("hidden");
+      const score = Math.max(0, Math.min(100, Number(d.overall_match_score) || 0));
+      document.getElementById("overallScore").textContent = `${score}%`;
+      const offset = 264 - (264 * score) / 100;
+      document.getElementById("scoreCircle").style.strokeDashoffset = offset;
+
+      document.getElementById("summaryVerdict").textContent = d.summary_verdict || "";
+      document.getElementById("scoreReq").textContent = `${d.score_breakdown?.required_qualifications ?? 0}%`;
+      document.getElementById("scoreKw").textContent = `${d.score_breakdown?.keywords_and_ats ?? 0}%`;
+      document.getElementById("scoreLead").textContent = `${d.score_breakdown?.leadership_and_scope ?? 0}%`;
+
+      const matrixBody = document.getElementById("matrixBody");
+      matrixBody.innerHTML = "";
+      (d.requirement_matrix || []).forEach((row) => {
+        const st = row.status || "Partial Match";
+        const cls = st.includes("Strong") ? "badge-strong" : st.includes("Gap") ? "badge-gap" : "badge-partial";
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td class="py-2 pr-4 font-medium text-slate-800">${escapeHtml(row.requirement)}</td>
+          <td class="py-2 pr-4"><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${cls}">${escapeHtml(st)}</span></td>
+          <td class="py-2 pr-4 font-semibold">${row.score ?? 0}%</td>
+          <td class="py-2 text-slate-600">${escapeHtml(row.evidence)}</td>
+        `;
+        matrixBody.appendChild(tr);
+      });
+
+      const sList = document.getElementById("strengthsList");
+      sList.innerHTML = "";
+      (d.strengths || []).forEach((s) => {
+        const li = document.createElement("li");
+        li.textContent = s;
+        sList.appendChild(li);
+      });
+
+      renderChips("matchedKw", d.matched_keywords || [], "bg-emerald-50 text-emerald-700 border-emerald-200");
+      renderChips("missingKw", d.missing_keywords || [], "bg-red-50 text-red-700 border-red-200");
+
+      const gapsList = document.getElementById("gapsList");
+      gapsList.innerHTML = "";
+      (d.gaps_and_fixes || []).forEach((g) => {
+        const div = document.createElement("div");
+        div.className = "p-3 rounded-lg bg-slate-50 border border-slate-200";
+        div.innerHTML = `
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-semibold text-slate-800">${escapeHtml(g.gap)}</span>
+            <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">${escapeHtml(g.priority || "Medium")}</span>
+          </div>
+          <p class="text-slate-600">${escapeHtml(g.recommendation)}</p>
+        `;
+        gapsList.appendChild(div);
+      });
+
+      document.getElementById("tailoredMarkdown").value = d.tailored_resume_markdown || "";
+      resultsSection.scrollIntoView({ behavior: "smooth" });
+    }
+
+    function renderChips(elId, items, cls) {
+      const container = document.getElementById(elId);
+      container.innerHTML = "";
+      items.forEach((kw) => {
+        const span = document.createElement("span");
+        span.className = `px-2 py-0.5 text-[11px] font-medium rounded border ${cls}`;
+        span.textContent = kw;
+        container.appendChild(span);
+      });
+    }
+
+    async function exportFile(fmt) {
+      const md = document.getElementById("tailoredMarkdown").value.trim();
+      if (!md) {
+        alert("No tailored resume content to export yet.");
+        return;
+      }
+      const base = document.getElementById("exportName").value.trim() || "Tailored_Resume";
+      const res = await fetch(`/api/export/${fmt}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename_base: base, resume_markdown: md }),
+      });
+      if (!res.ok) {
+        alert("Export failed.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const ext = fmt === "gdoc" ? "_GDoc.html" : `.${fmt}`;
+      a.download = `${base.replace(/[^A-Za-z0-9_-]+/g, "_")}${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
