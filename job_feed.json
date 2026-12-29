@@ -1,0 +1,7 @@
+{
+  "companies": [
+    {"ats": "greenhouse", "board": "replace-with-board-name"}
+  ],
+  "titles": ["senior engineering manager", "senior manager, engineering", "senior product manager", "technical product manager"],
+  "locations": []
+}

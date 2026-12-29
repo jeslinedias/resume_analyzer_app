@@ -41,13 +41,13 @@ Create a `.env` file in the project root (already ignored by `.gitignore`):
 
 ```env
 GEMINI_API_KEY=your_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | No* | — | Gemini API key loaded by the backend. *Required unless supplied in the UI.* |
-| `GEMINI_MODEL` | No | `gemini-2.5-flash` | Default Gemini model (`gemini-2.5-flash` or `gemini-2.5-pro` in the UI selector). |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Default Gemini model (`gemini-3.5-flash-lite` or optional `gemini-2.5-pro` in the UI selector). |
 
 ## Running the App
 

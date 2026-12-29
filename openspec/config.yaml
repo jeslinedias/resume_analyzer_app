@@ -1,0 +1,63 @@
+schema: spec-driven
+
+# Project context (optional)
+context: |
+  This is a lightweight local Resume Matcher & In-Flight AI Analyzer. The
+  backend is a single FastAPI process in app.py and the frontend is a single
+  vanilla JavaScript page in static/index.html using Tailwind via CDN. No
+  frontend build step or framework is used.
+
+  Python 3 is the runtime. Existing dependencies include FastAPI, Uvicorn,
+  google-genai, python-multipart, pypdf, python-docx, reportlab, Pydantic,
+  and python-dotenv. Prefer the standard library and existing dependencies;
+  do not add a frontend framework, ORM, migration library, HTML parsing
+  package, or other dependency unless the change explicitly requires it.
+
+  Gemini API access is optional and is configured by GEMINI_API_KEY or entered
+  in the browser settings bar. Gemini calls must remain user-triggered; do not
+  add automatic/background scoring or other unrequested API spend.
+  Preserve the existing in-flight NDJSON streaming, 503 retry behavior,
+  resume parsing, and DOCX/PDF/Google Docs export behavior.
+
+  The local app is intended to run on Windows, macOS, and Linux. Startup
+  scripts and scheduling guidance must remain cross-platform where applicable.
+  The API is configured with permissive local CORS; changes must not expose the
+  app publicly without explicit security requirements.
+
+  The repository has an in-progress OpenSpec change named integrate-job-feed.
+  It adds a job feed backed by SQLite and public ATS APIs, track-specific
+  resumes, and a Job Feed UI while keeping the existing Analyzer flow intact.
+  Preserve local data and support idempotent SQLite schema migration.
+  Use mocked tests for external ATS, Slack, and Gemini behavior.
+
+# Per-artifact rules (optional)
+rules:
+  proposal:
+    - State explicit in-scope and out-of-scope boundaries.
+    - Explain any impact on existing Gemini usage, security, persistence, or
+      cross-platform behavior.
+  design:
+    - Prefer small changes that fit the existing FastAPI and vanilla JS
+      architecture.
+    - State compatibility and migration decisions for existing local SQLite,
+      configuration, and resume files.
+  tasks:
+    - Include focused tests for changed behavior and regression checks for
+      existing Analyzer, export, and retry behavior.
+    - Keep external integrations mocked in tests and identify live verification
+      that cannot be performed locally.
+
+# Per-operation guidance (optional)
+operations:
+  apply:
+    guidance:
+      - Make surgical changes and preserve existing behavior unless the change
+        explicitly requires a behavior change.
+      - Keep local secrets, API keys, webhook URLs, SQLite databases, resume
+        files, and local feed configuration out of version control.
+      - Run the smallest relevant test and syntax checks before reporting
+        completion.
+  archive:
+    guidance:
+      - Summarize implementation evidence and any live integrations that
+        remain unverified.

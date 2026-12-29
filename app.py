@@ -145,7 +145,7 @@ def health():
     return {
         "status": "ok",
         "has_env_key": bool(os.getenv("GEMINI_API_KEY", "").strip()),
-        "default_model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        "default_model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         "genai_available": GENAI_AVAILABLE,
     }
 
@@ -166,7 +166,7 @@ def analyze_stream(req: AnalyzeRequest):
         raise HTTPException(status_code=400, detail="Both resume text and job description are required.")
 
     client = get_gemini_client(req.api_key)
-    model_name = (req.model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")).strip()
+    model_name = (req.model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
 
     prompt = f"""You are an expert ATS & Executive Resume Strategist following the Resume Rebuilder framework.
 Analyze the candidate's RESUME against the TARGET JOB DESCRIPTION carefully.
