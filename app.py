@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import time
 from typing import List, Optional
 
 from dotenv import load_dotenv
@@ -28,10 +29,15 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
 # Google GenAI SDK (latest official SDK)
 try:
     from google import genai
+    from google.genai import errors as genai_errors
     from google.genai import types
     GENAI_AVAILABLE = True
 except ImportError:
+    genai_errors = None
     GENAI_AVAILABLE = False
+
+DEFAULT_MAX_RETRIES = 3
+RETRY_DELAY_SECONDS = 15
 
 load_dotenv()
 
@@ -86,6 +92,29 @@ def get_gemini_client(api_key_override: Optional[str] = None):
     return genai.Client(api_key=api_key)
 
 
+def _is_503_error(exc: Exception) -> bool:
+    """Returns True when an exception represents a Gemini HTTP 503 / UNAVAILABLE error."""
+    if GENAI_AVAILABLE and genai_errors is not None and isinstance(exc, genai_errors.APIError):
+        if getattr(exc, "code", None) == 503:
+            return True
+        if str(getattr(exc, "status", "") or "").upper() == "UNAVAILABLE":
+            return True
+    msg = str(exc).upper()
+    return bool(re.search(r"\b503\b", msg)) or "UNAVAILABLE" in msg
+
+
+def _error_summary(exc: Exception) -> str:
+    if GENAI_AVAILABLE and genai_errors is not None and isinstance(exc, genai_errors.APIError):
+        code = getattr(exc, "code", None)
+        status = getattr(exc, "status", None)
+        message = getattr(exc, "message", None)
+        header = " ".join(str(x) for x in (code, status) if x).strip()
+        if header and message:
+            return f"{header}: {message}"
+        return header or str(message or exc)
+    return str(exc)
+
+
 # ---------------------------------------------------------------------------
 # API Models
 # ---------------------------------------------------------------------------
@@ -94,6 +123,8 @@ class AnalyzeRequest(BaseModel):
     job_description: str
     api_key: Optional[str] = None
     model: Optional[str] = None
+    max_retries: Optional[int] = None
+    retry_delay_seconds: Optional[int] = None
 
 
 class ExportRequest(BaseModel):
@@ -178,42 +209,160 @@ CANDIDATE RESUME:
 {req.resume_text}
 """
 
+    max_retries = DEFAULT_MAX_RETRIES if req.max_retries is None else max(0, min(10, req.max_retries))
+    retry_delay = RETRY_DELAY_SECONDS if req.retry_delay_seconds is None else max(1, min(60, req.retry_delay_seconds))
+    max_attempts = max_retries + 1
+
     def event_generator():
-        yield json.dumps({"type": "status", "message": f"Connected to {model_name}. Starting in-flight analysis..."}) + "\n"
-        accumulated = []
-        try:
-            response_stream = client.models.generate_content_stream(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.25,
-                    response_mime_type="application/json",
-                ),
-            )
-            for chunk in response_stream:
-                text = getattr(chunk, "text", None) or ""
-                if text:
-                    accumulated.append(text)
-                    yield json.dumps({"type": "chunk", "delta": text}) + "\n"
+        for attempt in range(1, max_attempts + 1):
+            accumulated = []
+            total_chars = 0
+            received_first_chunk = False
 
-            full_text = "".join(accumulated).strip()
-            # Strip accidental code fences if any
-            if full_text.startswith("```"):
-                full_text = re.sub(r"^```(?:json)?\s*", "", full_text)
-                full_text = re.sub(r"\s*```$", "", full_text)
+            if attempt > 1:
+                yield json.dumps({
+                    "type": "reset",
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "message": f"Starting retry attempt {attempt} of {max_attempts} to build the complete output...",
+                }) + "\n"
 
-            parsed = json.loads(full_text)
-            yield json.dumps({"type": "result", "data": parsed}) + "\n"
-        except json.JSONDecodeError as e:
             yield json.dumps({
-                "type": "error",
-                "message": f"AI returned invalid JSON: {str(e)}",
-                "raw": "".join(accumulated)[:2000],
+                "type": "status",
+                "phase": "connecting",
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "message": (
+                    f"Connected to {model_name}. Starting in-flight analysis (attempt {attempt}/{max_attempts})..."
+                    if attempt == 1
+                    else f"Reconnecting to {model_name} (attempt {attempt}/{max_attempts})..."
+                ),
             }) + "\n"
-        except Exception as e:
-            yield json.dumps({"type": "error", "message": str(e)}) + "\n"
 
-    return StreamingResponse(event_generator(), media_type="application/x-ndjson")
+            try:
+                response_stream = client.models.generate_content_stream(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.25,
+                        response_mime_type="application/json",
+                    ),
+                )
+                for chunk in response_stream:
+                    text = getattr(chunk, "text", None) or ""
+                    if text:
+                        if not received_first_chunk:
+                            received_first_chunk = True
+                            yield json.dumps({
+                                "type": "status",
+                                "phase": "streaming",
+                                "attempt": attempt,
+                                "max_attempts": max_attempts,
+                                "message": f"Receiving live output from {model_name} (attempt {attempt}/{max_attempts})...",
+                            }) + "\n"
+                        accumulated.append(text)
+                        total_chars += len(text)
+                        yield json.dumps({
+                            "type": "chunk",
+                            "delta": text,
+                            "attempt": attempt,
+                            "max_attempts": max_attempts,
+                            "chars": total_chars,
+                        }) + "\n"
+
+                full_text = "".join(accumulated).strip()
+                if not full_text:
+                    raise ValueError("AI returned an empty response.")
+
+                yield json.dumps({
+                    "type": "status",
+                    "phase": "parsing",
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "chars": total_chars,
+                    "message": f"Validating structured JSON ({total_chars:,} characters)...",
+                }) + "\n"
+
+                # Strip accidental code fences if any
+                if full_text.startswith("```"):
+                    full_text = re.sub(r"^```(?:json)?\s*", "", full_text)
+                    full_text = re.sub(r"\s*```$", "", full_text)
+
+                parsed = json.loads(full_text)
+                yield json.dumps({
+                    "type": "result",
+                    "data": parsed,
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "total_chars": total_chars,
+                }) + "\n"
+                return
+            except json.JSONDecodeError as e:
+                yield json.dumps({
+                    "type": "error",
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "message": f"AI returned invalid JSON: {str(e)}",
+                    "raw": "".join(accumulated)[:2000],
+                }) + "\n"
+                return
+            except Exception as e:
+                if _is_503_error(e):
+                    reason = _error_summary(e)
+                    if attempt < max_attempts:
+                        dropped_note = (
+                            f" Discarded {total_chars:,} partial characters so the next attempt builds a complete result."
+                            if total_chars > 0
+                            else ""
+                        )
+                        yield json.dumps({
+                            "type": "status",
+                            "phase": "retrying",
+                            "attempt": attempt,
+                            "max_attempts": max_attempts,
+                            "dropped_chars": total_chars,
+                            "message": f"Gemini returned 503 ({reason}). Retrying in {retry_delay}s...{dropped_note}",
+                        }) + "\n"
+                        for remaining in range(retry_delay, 0, -1):
+                            yield json.dumps({
+                                "type": "retry_wait",
+                                "attempt": attempt,
+                                "next_attempt": attempt + 1,
+                                "max_attempts": max_attempts,
+                                "remaining": remaining,
+                                "total_delay": retry_delay,
+                                "dropped_chars": total_chars,
+                                "reason": reason,
+                                "message": f"503 received — retrying attempt {attempt + 1}/{max_attempts} in {remaining}s...",
+                            }) + "\n"
+                            time.sleep(1)
+                        continue
+                    yield json.dumps({
+                        "type": "error",
+                        "status_code": 503,
+                        "attempt": attempt,
+                        "max_attempts": max_attempts,
+                        "message": f"Gemini returned 503 on all {max_attempts} attempts ({reason}). Please try again shortly or switch models.",
+                    }) + "\n"
+                    return
+
+                yield json.dumps({
+                    "type": "error",
+                    "status_code": getattr(e, "code", None) if (GENAI_AVAILABLE and genai_errors is not None and isinstance(e, genai_errors.APIError)) else None,
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "message": _error_summary(e),
+                }) + "\n"
+                return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

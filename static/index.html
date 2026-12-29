@@ -78,20 +78,83 @@
 
     <!-- Action Bar -->
     <section class="flex flex-wrap items-center justify-between gap-4">
-      <button id="analyzeBtn" type="button"
-        class="bg-blue-700 hover:bg-blue-800 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm text-sm transition disabled:opacity-50">
-        Run In-Flight AI Analysis
-      </button>
-      <div id="streamStatus" class="text-xs text-slate-600 font-medium"></div>
+      <div class="flex items-center gap-3">
+        <button id="analyzeBtn" type="button"
+          class="bg-blue-700 hover:bg-blue-800 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm text-sm transition disabled:opacity-50">
+          Run In-Flight AI Analysis
+        </button>
+        <button id="cancelBtn" type="button"
+          class="hidden bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold px-4 py-2.5 rounded-lg text-sm transition">
+          Cancel
+        </button>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="text-[11px] text-slate-500">Auto-retries on <code>503</code> after 15s (up to 3 retries)</span>
+        <div id="streamStatus" class="text-xs text-slate-600 font-medium"></div>
+      </div>
     </section>
 
-    <!-- Live In-Flight Stream Console -->
-    <section id="streamBox" class="hidden bg-slate-900 text-emerald-300 rounded-xl p-4 shadow-sm">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-semibold uppercase tracking-wide text-slate-300">In-Flight AI Stream</span>
-        <span id="streamSpinner" class="text-xs text-amber-300 animate-pulse">Streaming…</span>
+    <!-- Live In-Flight Interactive Progress Panel -->
+    <section id="streamBox" class="hidden bg-slate-900 text-slate-100 rounded-xl p-5 shadow-sm space-y-4 border border-slate-800">
+      <!-- Top Row: Phase, Attempt, Stats -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span id="phaseDot" class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="phaseLabel" class="text-xs font-bold uppercase tracking-wide text-slate-100">Connecting</span>
+          <span id="attemptBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Attempt 1 / 4</span>
+          <span id="retryCountBadge" class="hidden text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">0 retries</span>
+        </div>
+        <div class="flex items-center gap-4 text-[11px] font-mono text-slate-400">
+          <span id="elapsedStat">0.0s elapsed</span>
+          <span id="charsStat">0 chars</span>
+          <span id="chunksStat">0 chunks</span>
+        </div>
       </div>
-      <pre id="streamLog" class="text-[11px] font-mono max-h-40 overflow-y-auto whitespace-pre-wrap"></pre>
+
+      <!-- Main Progress Bar -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-slate-400">
+          <span id="progressCaption">Waiting for Gemini response…</span>
+          <span id="progressPct" class="font-mono text-slate-300">5%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+          <div id="progressBar" class="h-full bg-blue-500 rounded-full transition-all duration-300 ease-out" style="width: 5%"></div>
+        </div>
+      </div>
+
+      <!-- 503 Retry Countdown Banner -->
+      <div id="retryBanner" class="hidden rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-amber-300">
+            <span class="text-xs font-bold uppercase tracking-wide">503 Unavailable — Auto-Retry Scheduled</span>
+          </div>
+          <span id="retryCountdownText" class="text-sm font-mono font-bold text-amber-200 bg-amber-500/20 px-2.5 py-0.5 rounded">15s</span>
+        </div>
+        <p id="retryBannerMsg" class="text-xs text-amber-100/90"></p>
+        <div class="w-full h-1.5 bg-amber-950/60 rounded-full overflow-hidden">
+          <div id="retryProgressBar" class="h-full bg-amber-400 rounded-full transition-all duration-500 ease-linear" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <!-- Output Sections Checklist -->
+      <div class="flex flex-wrap items-center gap-1.5" id="sectionPills"></div>
+
+      <!-- Activity Timeline + Collapsible Raw Log -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Activity &amp; Retry Timeline</span>
+          </div>
+          <ul id="eventTimeline" class="text-[11px] font-mono space-y-1.5 max-h-40 overflow-y-auto text-slate-300"></ul>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Live Raw Stream</span>
+            <button id="toggleRawBtn" type="button" class="text-[10px] text-slate-400 hover:text-slate-200 underline">Hide</button>
+          </div>
+          <pre id="streamLog" class="text-[11px] font-mono max-h-40 overflow-y-auto whitespace-pre-wrap text-emerald-300"></pre>
+        </div>
+      </div>
     </section>
 
     <!-- Results Dashboard -->
@@ -201,11 +264,130 @@
     const resumeText = document.getElementById("resumeText");
     const jdText = document.getElementById("jdText");
     const analyzeBtn = document.getElementById("analyzeBtn");
+    const cancelBtn = document.getElementById("cancelBtn");
     const streamStatus = document.getElementById("streamStatus");
     const streamBox = document.getElementById("streamBox");
     const streamLog = document.getElementById("streamLog");
-    const streamSpinner = document.getElementById("streamSpinner");
     const resultsSection = document.getElementById("resultsSection");
+
+    const phaseDot = document.getElementById("phaseDot");
+    const phaseLabel = document.getElementById("phaseLabel");
+    const attemptBadge = document.getElementById("attemptBadge");
+    const retryCountBadge = document.getElementById("retryCountBadge");
+    const elapsedStat = document.getElementById("elapsedStat");
+    const charsStat = document.getElementById("charsStat");
+    const chunksStat = document.getElementById("chunksStat");
+    const progressCaption = document.getElementById("progressCaption");
+    const progressPct = document.getElementById("progressPct");
+    const progressBar = document.getElementById("progressBar");
+    const retryBanner = document.getElementById("retryBanner");
+    const retryCountdownText = document.getElementById("retryCountdownText");
+    const retryBannerMsg = document.getElementById("retryBannerMsg");
+    const retryProgressBar = document.getElementById("retryProgressBar");
+    const sectionPills = document.getElementById("sectionPills");
+    const eventTimeline = document.getElementById("eventTimeline");
+    const toggleRawBtn = document.getElementById("toggleRawBtn");
+
+    const OUTPUT_SECTIONS = [
+      { key: '"overall_match_score"', label: "Score" },
+      { key: '"score_breakdown"', label: "Breakdown" },
+      { key: '"summary_verdict"', label: "Verdict" },
+      { key: '"requirement_matrix"', label: "Req Matrix" },
+      { key: '"strengths"', label: "Strengths" },
+      { key: '"gaps_and_fixes"', label: "Gaps & Fixes" },
+      { key: '"matched_keywords"', label: "Keywords" },
+      { key: '"tailored_resume_markdown"', label: "Tailored Resume" },
+    ];
+
+    let activeController = null;
+    let elapsedTimer = null;
+    let runStartMs = 0;
+    let chunkCount = 0;
+    let retryCount = 0;
+    let rawBuffer = "";
+
+    toggleRawBtn.addEventListener("click", () => {
+      const hidden = streamLog.classList.toggle("hidden");
+      toggleRawBtn.textContent = hidden ? "Show" : "Hide";
+    });
+
+    cancelBtn.addEventListener("click", () => {
+      if (activeController) {
+        activeController.abort();
+      }
+    });
+
+    function initSectionPills() {
+      sectionPills.innerHTML = "";
+      OUTPUT_SECTIONS.forEach((sec) => {
+        const el = document.createElement("span");
+        el.dataset.key = sec.key;
+        el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full border border-slate-700 bg-slate-800/70 text-slate-400 transition-colors";
+        el.textContent = `○ ${sec.label}`;
+        sectionPills.appendChild(el);
+      });
+    }
+
+    function updateSectionProgress(text) {
+      let foundCount = 0;
+      const pills = sectionPills.querySelectorAll("span");
+      pills.forEach((el, idx) => {
+        const sec = OUTPUT_SECTIONS[idx];
+        const found = text.includes(sec.key);
+        if (found) {
+          foundCount += 1;
+          el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 transition-colors";
+          el.textContent = `✓ ${sec.label}`;
+        }
+      });
+      // Map 0..8 sections into 15%..92% during streaming
+      const pct = Math.min(92, Math.round(15 + (foundCount / OUTPUT_SECTIONS.length) * 77));
+      setProgress(pct, "bg-blue-500");
+    }
+
+    function setPhase(label, dotCls, caption) {
+      phaseLabel.textContent = label;
+      phaseDot.className = `inline-block w-2.5 h-2.5 rounded-full ${dotCls}`;
+      if (caption !== undefined) progressCaption.textContent = caption;
+    }
+
+    function setProgress(pct, colorCls = "bg-blue-500") {
+      const clamped = Math.max(0, Math.min(100, pct));
+      progressBar.style.width = `${clamped}%`;
+      progressBar.className = `h-full ${colorCls} rounded-full transition-all duration-300 ease-out`;
+      progressPct.textContent = `${clamped}%`;
+    }
+
+    function addTimelineEvent(text, tone = "info") {
+      const now = new Date();
+      const ts = now.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const toneCls =
+        tone === "warn" ? "text-amber-300" :
+        tone === "ok" ? "text-emerald-300" :
+        tone === "err" ? "text-rose-300" :
+        "text-slate-300";
+      const li = document.createElement("li");
+      li.className = `flex items-start gap-2 ${toneCls}`;
+      li.innerHTML = `<span class="text-slate-500 shrink-0">${ts}</span><span>${escapeHtml(text)}</span>`;
+      eventTimeline.appendChild(li);
+      eventTimeline.scrollTop = eventTimeline.scrollHeight;
+    }
+
+    function stopTimers() {
+      if (elapsedTimer) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+      }
+    }
+
+    function updateRetryBadge() {
+      if (retryCount > 0) {
+        retryCountBadge.classList.remove("hidden");
+        retryCountBadge.textContent = `${retryCount} ${retryCount === 1 ? "retry" : "retries"}`;
+      } else {
+        retryCountBadge.classList.add("hidden");
+      }
+    }
 
     async function checkHealth() {
       try {
@@ -258,16 +440,40 @@
         return;
       }
       analyzeBtn.disabled = true;
+      cancelBtn.classList.remove("hidden");
       streamBox.classList.remove("hidden");
+      retryBanner.classList.add("hidden");
       streamLog.textContent = "";
-      streamSpinner.textContent = "Streaming…";
-      streamSpinner.classList.add("animate-pulse");
+      eventTimeline.innerHTML = "";
+      initSectionPills();
+
+      chunkCount = 0;
+      retryCount = 0;
+      rawBuffer = "";
+      updateRetryBadge();
+      charsStat.textContent = "0 chars";
+      chunksStat.textContent = "0 chunks";
+      elapsedStat.textContent = "0.0s elapsed";
+      attemptBadge.textContent = "Attempt 1 / 4";
+      setPhase("Connecting", "bg-blue-400 animate-pulse", "Connecting to Gemini API…");
+      setProgress(5, "bg-blue-500");
       streamStatus.textContent = "Connecting to AI…";
+      addTimelineEvent("Starting analysis request…", "info");
+
+      runStartMs = Date.now();
+      stopTimers();
+      elapsedTimer = setInterval(() => {
+        const secs = (Date.now() - runStartMs) / 1000;
+        elapsedStat.textContent = `${secs.toFixed(1)}s elapsed`;
+      }, 200);
+
+      activeController = new AbortController();
 
       try {
         const res = await fetch("/api/analyze-stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: activeController.signal,
           body: JSON.stringify({
             resume_text: rText,
             job_description: jText,
@@ -294,27 +500,105 @@
           for (const line of lines) {
             if (!line.trim()) continue;
             const evt = JSON.parse(line);
-            if (evt.type === "status") {
+            if (evt.attempt && evt.max_attempts) {
+              attemptBadge.textContent = `Attempt ${evt.attempt} / ${evt.max_attempts}`;
+            }
+
+            if (evt.type === "reset") {
+              streamLog.textContent = "";
+              rawBuffer = "";
+              chunkCount = 0;
+              initSectionPills();
+              charsStat.textContent = "0 chars";
+              chunksStat.textContent = "0 chunks";
+              retryBanner.classList.add("hidden");
+              retryCount = Math.max(retryCount, (evt.attempt || 1) - 1);
+              updateRetryBadge();
+              setPhase("Retrying", "bg-blue-400 animate-pulse", evt.message);
+              setProgress(8, "bg-blue-500");
+              addTimelineEvent(evt.message, "info");
+            } else if (evt.type === "status") {
               streamStatus.textContent = evt.message;
+              if (evt.phase === "connecting") {
+                retryBanner.classList.add("hidden");
+                setPhase("Connecting", "bg-blue-400 animate-pulse", evt.message);
+                setProgress(10, "bg-blue-500");
+                addTimelineEvent(evt.message, "info");
+              } else if (evt.phase === "streaming") {
+                retryBanner.classList.add("hidden");
+                setPhase("Streaming", "bg-emerald-400 animate-pulse", evt.message);
+                setProgress(15, "bg-blue-500");
+                addTimelineEvent(evt.message, "info");
+              } else if (evt.phase === "parsing") {
+                setPhase("Validating", "bg-indigo-400 animate-pulse", evt.message);
+                setProgress(95, "bg-indigo-500");
+                addTimelineEvent(evt.message, "info");
+              } else if (evt.phase === "retrying") {
+                setPhase("503 · Waiting", "bg-amber-400 animate-pulse", evt.message);
+                setProgress(Math.max(10, parseInt(progressPct.textContent, 10) || 10), "bg-amber-500");
+                addTimelineEvent(evt.message, "warn");
+              }
+            } else if (evt.type === "retry_wait") {
+              const total = evt.total_delay || 15;
+              const rem = evt.remaining ?? 0;
+              const pct = Math.max(0, Math.min(100, (rem / total) * 100));
+              retryBanner.classList.remove("hidden");
+              retryCountdownText.textContent = `${rem}s`;
+              retryProgressBar.style.width = `${pct}%`;
+              const dropInfo = evt.dropped_chars > 0
+                ? ` (${evt.dropped_chars.toLocaleString()} partial chars cleared for a clean full build)`
+                : "";
+              retryBannerMsg.textContent = `Gemini returned ${evt.reason || "503 UNAVAILABLE"}${dropInfo}. Automatically starting attempt ${evt.next_attempt} of ${evt.max_attempts} when countdown finishes.`;
+              streamStatus.textContent = evt.message;
+              setPhase("503 · Retrying", "bg-amber-400 animate-pulse", evt.message);
+              progressBar.className = "h-full bg-amber-500 rounded-full transition-all duration-300 ease-out";
+              retryCount = Math.max(retryCount, evt.attempt || 1);
+              updateRetryBadge();
             } else if (evt.type === "chunk") {
+              chunkCount += 1;
+              rawBuffer += evt.delta;
               streamLog.textContent += evt.delta;
               streamLog.scrollTop = streamLog.scrollHeight;
+              const totalChars = evt.chars ?? rawBuffer.length;
+              charsStat.textContent = `${totalChars.toLocaleString()} chars`;
+              chunksStat.textContent = `${chunkCount.toLocaleString()} chunks`;
+              updateSectionProgress(rawBuffer);
             } else if (evt.type === "result") {
+              retryBanner.classList.add("hidden");
               renderResults(evt.data);
-              streamStatus.textContent = "Analysis complete!";
-              streamSpinner.textContent = "Done";
-              streamSpinner.classList.remove("animate-pulse");
+              const attemptNote = evt.attempt > 1 ? ` on attempt ${evt.attempt}/${evt.max_attempts}` : "";
+              const charNote = evt.total_chars ? ` (${evt.total_chars.toLocaleString()} chars)` : "";
+              setPhase("Complete", "bg-emerald-400", `Complete${attemptNote}${charNote}`);
+              setProgress(100, "bg-emerald-500");
+              sectionPills.querySelectorAll("span").forEach((el, idx) => {
+                el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+                el.textContent = `✓ ${OUTPUT_SECTIONS[idx].label}`;
+              });
+              streamStatus.textContent = `Analysis complete${attemptNote}!`;
+              addTimelineEvent(`Analysis complete${attemptNote}${charNote}.`, "ok");
             } else if (evt.type === "error") {
               throw new Error(evt.message);
             }
           }
         }
       } catch (err) {
-        streamStatus.textContent = `Error: ${err.message}`;
-        streamSpinner.textContent = "Failed";
-        streamSpinner.classList.remove("animate-pulse");
+        retryBanner.classList.add("hidden");
+        if (err.name === "AbortError") {
+          setPhase("Cancelled", "bg-slate-400", "Analysis cancelled by user.");
+          setProgress(parseInt(progressPct.textContent, 10) || 0, "bg-slate-500");
+          streamStatus.textContent = "Analysis cancelled.";
+          addTimelineEvent("Cancelled by user.", "warn");
+        } else {
+          setPhase("Failed", "bg-rose-500", err.message);
+          setProgress(100, "bg-rose-600");
+          streamStatus.textContent = `Error: ${err.message}`;
+          addTimelineEvent(`Error: ${err.message}`, "err");
+        }
       } finally {
+        stopTimers();
+        activeController = null;
         analyzeBtn.disabled = false;
+        cancelBtn.classList.add("hidden");
       }
     });
 
