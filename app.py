@@ -36,6 +36,8 @@ except ImportError:
     genai_errors = None
     GENAI_AVAILABLE = False
 
+import job_feed
+
 DEFAULT_MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 15
 
@@ -49,8 +51,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(job_feed.router)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+RESUMES_DIR = os.path.join(os.path.dirname(__file__), "resumes")
+TRACK_RESUMES = {
+    "engineering": "engineering.docx",
+    "product": "product.docx",
+}
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 
@@ -157,6 +165,30 @@ async def extract_resume(file: UploadFile = File(...)):
     if not text:
         raise HTTPException(status_code=400, detail="Could not extract readable text from the uploaded file.")
     return {"filename": file.filename, "text": text, "chars": len(text)}
+
+
+@app.get("/api/resumes/{track}")
+def get_track_resume(track: str):
+    """Loads the configured .docx resume for the given track (engineering or product)."""
+    filename = TRACK_RESUMES.get(track)
+    if filename is None:
+        allowed = ", ".join(TRACK_RESUMES.keys())
+        raise HTTPException(status_code=400, detail=f"Unsupported track '{track}'. Must be one of: {allowed}.")
+    resume_path = os.path.join(RESUMES_DIR, filename)
+    if not os.path.isfile(resume_path):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Resume file not found for track '{track}': resumes/{filename}.",
+        )
+    with open(resume_path, "rb") as fh:
+        raw_bytes = fh.read()
+    text = extract_text_from_upload(filename, raw_bytes)
+    if not text:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not extract readable text from resumes/{filename}.",
+        )
+    return {"track": track, "filename": filename, "text": text, "chars": len(text)}
 
 
 @app.post("/api/analyze-stream")

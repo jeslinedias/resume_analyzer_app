@@ -28,6 +28,26 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-6 py-6 space-y-6">
+    <!-- Tab Navigation -->
+    <nav class="flex items-center gap-2 border-b border-slate-200 pb-3" role="tablist" aria-label="Workspace Views">
+      <button id="tabAnalyzerBtn" type="button" role="tab" aria-selected="true"
+        class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-900 text-white shadow-sm transition">
+        Analyzer
+      </button>
+      <button id="tabJobFeedBtn" type="button" role="tab" aria-selected="false"
+        class="px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+        Job Feed
+      </button>
+    </nav>
+
+    <!-- Analyzer Tab Panel -->
+    <div id="analyzerTabPanel" class="space-y-6" role="tabpanel" aria-labelledby="tabAnalyzerBtn">
+    <!-- Active Scored Job Banner (shown when scoring from Job Feed) -->
+    <div id="activeJobBanner" class="hidden bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900">
+      <span id="activeJobLabel" class="font-semibold"></span>
+      <button id="clearActiveJobBtn" type="button" class="text-blue-700 hover:text-blue-900 underline font-medium">Detach job</button>
+    </div>
+
     <!-- AI Connection Settings Bar -->
     <section class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-end gap-4">
       <div class="flex-1 min-w-[260px]">
@@ -255,6 +275,66 @@
         </p>
       </div>
     </section>
+    </div>
+
+    <!-- Job Feed Tab Panel -->
+    <div id="jobFeedTabPanel" class="hidden space-y-4" role="tabpanel" aria-labelledby="tabJobFeedBtn">
+      <section class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-end justify-between gap-4">
+        <div class="flex flex-wrap items-end gap-4">
+          <div class="w-44">
+            <label for="feedTrackFilter" class="block text-xs font-semibold text-slate-600 mb-1">Track</label>
+            <select id="feedTrackFilter" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600">
+              <option value="">All tracks</option>
+              <option value="engineering">engineering</option>
+              <option value="product">product</option>
+            </select>
+          </div>
+          <div class="w-44">
+            <label for="feedStatusFilter" class="block text-xs font-semibold text-slate-600 mb-1">Status</label>
+            <select id="feedStatusFilter" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600">
+              <option value="">All statuses</option>
+              <option value="new">new</option>
+              <option value="shortlisted">shortlisted</option>
+              <option value="applied">applied</option>
+              <option value="interview">interview</option>
+              <option value="rejected">rejected</option>
+              <option value="skipped">skipped</option>
+            </select>
+          </div>
+          <button id="refreshFeedBtn" type="button"
+            class="bg-blue-700 hover:bg-blue-800 text-white font-semibold px-4 py-2 rounded-lg shadow-sm text-sm transition disabled:opacity-50">
+            Refresh now
+          </button>
+        </div>
+        <div class="text-right">
+          <p id="feedCount" class="text-xs font-semibold text-slate-700">0 jobs</p>
+          <p class="text-[11px] text-slate-500">Scoring runs only when you click <strong>Score this job</strong>.</p>
+        </div>
+      </section>
+
+      <div id="feedNotice" class="hidden rounded-xl border px-4 py-3 text-xs space-y-1"></div>
+
+      <section class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 bg-slate-50 text-slate-600 uppercase tracking-wide text-[11px]">
+              <th class="py-3 px-4">Role &amp; Company</th>
+              <th class="py-3 px-3 w-28">Track</th>
+              <th class="py-3 px-3 w-40">Location</th>
+              <th class="py-3 px-3 w-28">Discovered</th>
+              <th class="py-3 px-3 w-36">Status</th>
+              <th class="py-3 px-3 w-20 text-center">Score</th>
+              <th class="py-3 px-4 w-36 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="feedTableBody" class="divide-y divide-slate-100">
+            <tr>
+              <td colspan="7" class="py-8 px-4 text-center text-slate-500">Open this tab to load saved jobs or click <strong>Refresh now</strong>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
   </main>
 
   <script>
@@ -440,7 +520,377 @@
       jdText.value = "";
     });
 
-    analyzeBtn.addEventListener("click", async () => {
+    // -----------------------------------------------------------------------
+    // Tabs & Job Feed state
+    // -----------------------------------------------------------------------
+    const tabAnalyzerBtn = document.getElementById("tabAnalyzerBtn");
+    const tabJobFeedBtn = document.getElementById("tabJobFeedBtn");
+    const analyzerTabPanel = document.getElementById("analyzerTabPanel");
+    const jobFeedTabPanel = document.getElementById("jobFeedTabPanel");
+    const activeJobBanner = document.getElementById("activeJobBanner");
+    const activeJobLabel = document.getElementById("activeJobLabel");
+    const clearActiveJobBtn = document.getElementById("clearActiveJobBtn");
+
+    const feedTrackFilter = document.getElementById("feedTrackFilter");
+    const feedStatusFilter = document.getElementById("feedStatusFilter");
+    const refreshFeedBtn = document.getElementById("refreshFeedBtn");
+    const feedCount = document.getElementById("feedCount");
+    const feedNotice = document.getElementById("feedNotice");
+    const feedTableBody = document.getElementById("feedTableBody");
+
+    const JOB_STATUSES = ["new", "shortlisted", "applied", "interview", "rejected", "skipped"];
+    let feedLoadedOnce = false;
+    let activeJobContext = null;
+
+    function setActiveTab(tab) {
+      const isFeed = tab === "feed";
+      analyzerTabPanel.classList.toggle("hidden", isFeed);
+      jobFeedTabPanel.classList.toggle("hidden", !isFeed);
+
+      tabAnalyzerBtn.setAttribute("aria-selected", String(!isFeed));
+      tabJobFeedBtn.setAttribute("aria-selected", String(isFeed));
+
+      const activeCls = "px-4 py-2 rounded-lg text-sm font-semibold bg-slate-900 text-white shadow-sm transition";
+      const idleCls = "px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition";
+      tabAnalyzerBtn.className = isFeed ? idleCls : activeCls;
+      tabJobFeedBtn.className = isFeed ? activeCls : idleCls;
+
+      if (isFeed && !feedLoadedOnce) {
+        feedLoadedOnce = true;
+        loadJobs();
+      }
+    }
+
+    tabAnalyzerBtn.addEventListener("click", () => setActiveTab("analyzer"));
+    tabJobFeedBtn.addEventListener("click", () => setActiveTab("feed"));
+
+    function setActiveJobBanner(ctx) {
+      activeJobContext = ctx;
+      if (ctx) {
+        activeJobLabel.textContent = `Scoring job: ${ctx.company} — ${ctx.title} (${ctx.track || "manual resume"})`;
+        activeJobBanner.classList.remove("hidden");
+      } else {
+        activeJobBanner.classList.add("hidden");
+        activeJobLabel.textContent = "";
+      }
+    }
+
+    clearActiveJobBtn.addEventListener("click", () => setActiveJobBanner(null));
+
+    function showFeedNotice(message, tone = "info", extraLines = []) {
+      feedNotice.classList.remove("hidden");
+      const cls =
+        tone === "error" ? "border-red-200 bg-red-50 text-red-800" :
+        tone === "warn" ? "border-amber-200 bg-amber-50 text-amber-900" :
+        tone === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" :
+        "border-slate-200 bg-slate-50 text-slate-700";
+      feedNotice.className = `rounded-xl border px-4 py-3 text-xs space-y-1 ${cls}`;
+      feedNotice.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "font-semibold";
+      p.textContent = message;
+      feedNotice.appendChild(p);
+      if (extraLines.length) {
+        const ul = document.createElement("ul");
+        ul.className = "list-disc pl-5 space-y-0.5 font-mono text-[11px]";
+        extraLines.forEach((line) => {
+          const li = document.createElement("li");
+          li.textContent = String(line);
+          ul.appendChild(li);
+        });
+        feedNotice.appendChild(ul);
+      }
+    }
+
+    function clearFeedNotice() {
+      feedNotice.classList.add("hidden");
+      feedNotice.innerHTML = "";
+    }
+
+    function safeHttpUrl(rawUrl) {
+      try {
+        const parsed = new URL(String(rawUrl || ""));
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+
+    function formatDateShort(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    }
+
+    async function loadJobs() {
+      const params = new URLSearchParams();
+      if (feedTrackFilter.value) params.set("track", feedTrackFilter.value);
+      if (feedStatusFilter.value) params.set("status", feedStatusFilter.value);
+      const qs = params.toString();
+      try {
+        const res = await fetch(`/api/jobs${qs ? `?${qs}` : ""}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to load jobs.");
+        renderJobs(Array.isArray(data) ? data : []);
+      } catch (err) {
+        showFeedNotice(`Could not load job feed: ${err.message}`, "error");
+        feedTableBody.innerHTML = `<tr><td colspan="7" class="py-8 px-4 text-center text-red-600">${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderJobs(jobs) {
+      feedCount.textContent = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
+      feedTableBody.innerHTML = "";
+      if (!jobs.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "py-8 px-4 text-center text-slate-500";
+        td.textContent = "No matching jobs found. Adjust filters or click Refresh now.";
+        tr.appendChild(td);
+        feedTableBody.appendChild(tr);
+        return;
+      }
+
+      jobs.forEach((job) => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50 align-middle";
+
+        // Role & Company + validated external link
+        const tdRole = document.createElement("td");
+        tdRole.className = "py-3 px-4";
+        const safeUrl = safeHttpUrl(job.url);
+        if (safeUrl) {
+          const link = document.createElement("a");
+          link.href = safeUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.className = "font-semibold text-blue-700 hover:underline";
+          link.textContent = job.title || "Untitled Role";
+          tdRole.appendChild(link);
+        } else {
+          const span = document.createElement("span");
+          span.className = "font-semibold text-slate-800";
+          span.textContent = job.title || "Untitled Role";
+          tdRole.appendChild(span);
+        }
+        const comp = document.createElement("div");
+        comp.className = "text-[11px] text-slate-500 mt-0.5";
+        comp.textContent = job.company || "";
+        tdRole.appendChild(comp);
+        tr.appendChild(tdRole);
+
+        // Track badge
+        const tdTrack = document.createElement("td");
+        tdTrack.className = "py-3 px-3";
+        const trackBadge = document.createElement("span");
+        const trackVal = job.track || "";
+        trackBadge.className =
+          trackVal === "engineering" ? "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200" :
+          trackVal === "product" ? "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" :
+          "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200";
+        trackBadge.textContent = trackVal || "unassigned";
+        tdTrack.appendChild(trackBadge);
+        tr.appendChild(tdTrack);
+
+        // Location
+        const tdLoc = document.createElement("td");
+        tdLoc.className = "py-3 px-3 text-slate-600";
+        tdLoc.textContent = job.location || "—";
+        tr.appendChild(tdLoc);
+
+        // Discovered date
+        const tdDate = document.createElement("td");
+        tdDate.className = "py-3 px-3 text-slate-500 whitespace-nowrap";
+        tdDate.title = String(job.first_seen || "");
+        tdDate.textContent = formatDateShort(job.first_seen);
+        tr.appendChild(tdDate);
+
+        // Status dropdown
+        const tdStatus = document.createElement("td");
+        tdStatus.className = "py-3 px-3";
+        const sel = document.createElement("select");
+        sel.className = "w-full rounded-md border border-slate-300 px-2 py-1 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-600";
+        JOB_STATUSES.forEach((st) => {
+          const opt = document.createElement("option");
+          opt.value = st;
+          opt.textContent = st;
+          if (st === (job.status || "new")) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        let prevStatus = job.status || "new";
+        sel.addEventListener("change", async () => {
+          const nextStatus = sel.value;
+          sel.disabled = true;
+          try {
+            const res = await fetch(`/api/jobs?key=${encodeURIComponent(job.key)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status: nextStatus }),
+            });
+            const updated = await res.json();
+            if (!res.ok) throw new Error(updated.detail || "Failed to update status.");
+            job.status = updated.status;
+            prevStatus = updated.status;
+            if (feedStatusFilter.value && feedStatusFilter.value !== updated.status) {
+              loadJobs();
+            }
+          } catch (err) {
+            sel.value = prevStatus;
+            showFeedNotice(`Status update failed: ${err.message}`, "error");
+          } finally {
+            sel.disabled = false;
+          }
+        });
+        tdStatus.appendChild(sel);
+        tr.appendChild(tdStatus);
+
+        // Match score
+        const tdScore = document.createElement("td");
+        tdScore.className = "py-3 px-3 text-center whitespace-nowrap";
+        if (job.match_score !== null && job.match_score !== undefined) {
+          const n = Math.round(Number(job.match_score));
+          const sBadge = document.createElement("span");
+          sBadge.className =
+            n >= 80 ? "px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800" :
+            n >= 60 ? "px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800" :
+            "px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800";
+          sBadge.textContent = `${n}%`;
+          tdScore.appendChild(sBadge);
+        } else {
+          const dash = document.createElement("span");
+          dash.className = "text-slate-400";
+          dash.textContent = "—";
+          tdScore.appendChild(dash);
+        }
+        tr.appendChild(tdScore);
+
+        // Actions
+        const tdAct = document.createElement("td");
+        tdAct.className = "py-3 px-4 text-right whitespace-nowrap";
+        const scoreBtn = document.createElement("button");
+        scoreBtn.type = "button";
+        scoreBtn.className = "bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg shadow-sm transition disabled:opacity-50";
+        scoreBtn.textContent = "Score this job";
+        scoreBtn.addEventListener("click", () => scoreJob(job, scoreBtn));
+        tdAct.appendChild(scoreBtn);
+        tr.appendChild(tdAct);
+
+        feedTableBody.appendChild(tr);
+      });
+    }
+
+    feedTrackFilter.addEventListener("change", loadJobs);
+    feedStatusFilter.addEventListener("change", loadJobs);
+
+    refreshFeedBtn.addEventListener("click", async () => {
+      refreshFeedBtn.disabled = true;
+      const origLabel = refreshFeedBtn.textContent;
+      refreshFeedBtn.textContent = "Refreshing…";
+      clearFeedNotice();
+      try {
+        const res = await fetch("/api/jobs/refresh", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Refresh failed.");
+        const newCount = (data.new || []).length;
+        const errs = Array.isArray(data.errors) ? data.errors : [];
+        if (errs.length) {
+          showFeedNotice(
+            `Refresh complete: ${newCount} new ${newCount === 1 ? "job" : "jobs"} found, with ${errs.length} board/alert ${errs.length === 1 ? "error" : "errors"}.`,
+            "warn",
+            errs
+          );
+        } else {
+          showFeedNotice(`Refresh complete: ${newCount} new ${newCount === 1 ? "job" : "jobs"} found.`, "ok");
+        }
+        await loadJobs();
+      } catch (err) {
+        showFeedNotice(`Refresh failed: ${err.message}`, "error");
+      } finally {
+        refreshFeedBtn.disabled = false;
+        refreshFeedBtn.textContent = origLabel;
+      }
+    });
+
+    async function scoreJob(job, btn) {
+      let track = job.track;
+      if (track !== "engineering" && track !== "product") {
+        const chosen = window.prompt(
+          "This job does not have a track assigned yet. Enter 'engineering' or 'product' to load the matching resume:"
+        );
+        if (!chosen) return;
+        const normalized = chosen.trim().toLowerCase();
+        if (normalized !== "engineering" && normalized !== "product") {
+          showFeedNotice(`Invalid track '${chosen.trim()}'. Enter 'engineering' or 'product'.`, "error");
+          return;
+        }
+        track = normalized;
+      }
+
+      btn.disabled = true;
+      const origLabel = btn.textContent;
+      btn.textContent = "Loading…";
+      clearFeedNotice();
+      try {
+        const [descRes, resumeRes] = await Promise.all([
+          fetch(`/api/jobs/description?key=${encodeURIComponent(job.key)}`),
+          fetch(`/api/resumes/${encodeURIComponent(track)}`),
+        ]);
+        const descData = await descRes.json();
+        const resumeData = await resumeRes.json();
+
+        if (!resumeRes.ok) {
+          throw new Error(resumeData.detail || `Could not load ${track} resume.`);
+        }
+        if (!descRes.ok) {
+          throw new Error(descData.detail || "Could not fetch job description.");
+        }
+        if (!String(descData.description || "").trim()) {
+          throw new Error("Fetched job description was empty.");
+        }
+
+        resumeText.value = resumeData.text;
+        uploadInfo.classList.remove("hidden");
+        uploadInfo.textContent = `Loaded ${resumeData.filename} (${track} track, ${resumeData.chars.toLocaleString()} characters)`;
+        jdText.value = descData.description;
+
+        const ctx = {
+          key: job.key,
+          company: job.company || "",
+          title: job.title || "",
+          track,
+        };
+        setActiveJobBanner(ctx);
+        setActiveTab("analyzer");
+        await runAnalysis(ctx);
+      } catch (err) {
+        showFeedNotice(`Cannot score job: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
+    }
+
+    async function saveJobScore(key, score) {
+      const res = await fetch(`/api/jobs?key=${encodeURIComponent(key)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ match_score: score }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to save match score.");
+      }
+      return res.json();
+    }
+
+    analyzeBtn.addEventListener("click", () => runAnalysis(activeJobContext));
+
+    async function runAnalysis(jobContext = null) {
       const rText = resumeText.value.trim();
       const jText = jdText.value.trim();
       if (!rText || !jText) {
@@ -584,6 +1034,17 @@
               });
               streamStatus.textContent = `Analysis complete${attemptNote}!`;
               addTimelineEvent(`Analysis complete${attemptNote}${charNote}.`, "ok");
+
+              if (jobContext && jobContext.key) {
+                const savedScore = Math.max(0, Math.min(100, Number(evt.data.overall_match_score) || 0));
+                try {
+                  await saveJobScore(jobContext.key, savedScore);
+                  addTimelineEvent(`Saved match score (${savedScore}%) to Job Feed.`, "ok");
+                  if (feedLoadedOnce) loadJobs();
+                } catch (saveErr) {
+                  addTimelineEvent(`Warning: could not save score to Job Feed: ${saveErr.message}`, "warn");
+                }
+              }
             } else if (evt.type === "error") {
               throw new Error(evt.message);
             }
@@ -608,7 +1069,7 @@
         analyzeBtn.disabled = false;
         cancelBtn.classList.add("hidden");
       }
-    });
+    }
 
     function renderResults(d) {
       resultsSection.classList.remove("hidden");
@@ -711,7 +1172,8 @@
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
   </script>
 </body>

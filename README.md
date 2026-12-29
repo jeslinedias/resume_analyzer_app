@@ -15,17 +15,26 @@ A lightweight local web application that analyzes a resume against a target job 
   - **DOCX** (`.docx`) via `python-docx`
   - **PDF** (`.pdf`) via `reportlab`
   - **Google Docs–ready HTML** (`_GDoc.html`) designed to preserve headings, dividers, and bullets when opened in Google Docs
+- **Integrated Job Feed (Greenhouse, Lever, Ashby):**
+  - Pulls matching roles from public ATS boards into a local SQLite database (`jobs.db`) with non-destructive schema migration (`track`, `status`, `match_score`).
+  - Classifies roles into `engineering` or `product` (`engineering` takes precedence if a title matches both lists) and isolates per-board errors so one failing board never stops a refresh.
+  - Fetches full plain-text job descriptions on demand and loads track-specific resumes from `resumes/engineering.docx` and `resumes/product.docx`.
+  - **Score this job** triggers Gemini scoring **only when clicked** (never automatically during refreshes) and saves the resulting score back to the job row.
 
 ## Project Structure
 
 ```text
 resume_analyzer_app/
-├── app.py              # FastAPI backend, file parsing, Gemini streaming, exporters
+├── app.py                   # FastAPI backend, file parsing, Gemini streaming, exporters, resumes
+├── job_feed.py              # ATS board ingestion, SQLite persistence/migration, /api/jobs router
+├── job_feed.example.json    # Safe template for local job_feed.json config
 ├── static/
-│   └── index.html      # Single-page frontend (Tailwind CSS CDN + vanilla JS)
-├── requirements.txt    # Python dependencies
-├── start.bat           # Windows launch script (creates/uses .venv and opens browser)
-├── start.sh            # macOS/Linux launch script
+│   └── index.html           # Single-page frontend (Analyzer + Job Feed tabs, Tailwind CDN)
+├── tests/
+│   └── test_job_feed.py     # Mocked unit, API, migration, resume, and UI sanity tests
+├── requirements.txt         # Python dependencies
+├── start.bat / start.sh     # Web server launch scripts
+├── run_feed.bat / run_feed.sh # Standalone scheduled job feed scripts
 └── .gitignore
 ```
 
@@ -48,6 +57,39 @@ GEMINI_MODEL=gemini-3.5-flash-lite
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | No* | — | Gemini API key loaded by the backend. *Required unless supplied in the UI.* |
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Default Gemini model (`gemini-3.5-flash-lite` or optional `gemini-2.5-pro` in the UI selector). |
+| `ALERT_WEBHOOK_URL` | No | — | Optional Slack incoming webhook URL used by `job_feed.py` to notify on new matches. |
+
+### Job Feed Configuration (`job_feed.json`)
+
+Copy [job_feed.example.json](job_feed.example.json) to `job_feed.json` (gitignored) and add your target boards:
+
+```json
+{
+  "companies": [
+    { "ats": "greenhouse", "board": "replace-with-board-name" },
+    { "ats": "lever", "board": "replace-with-site-name" },
+    { "ats": "ashby", "board": "replace-with-board-name" }
+  ],
+  "tracks": {
+    "engineering": ["senior engineering manager", "senior manager, engineering"],
+    "product": ["senior product manager", "technical product manager"]
+  },
+  "locations": []
+}
+```
+
+- Supported `ats` values: `greenhouse`, `lever`, `ashby`.
+- Leave `locations` as `[]` to match all locations, or list substrings (e.g., `["remote", "san francisco"]`).
+- If a title matches both `engineering` and `product`, **`engineering`** takes precedence.
+- A legacy flat `"titles"` list is still accepted as a fallback when `"tracks"` is absent.
+- **Note on Lever:** The current implementation queries the US endpoint (`https://api.lever.co`). EU Lever boards (`https://api.eu.lever.co`) are not yet configured.
+
+### Track-Specific Resumes
+
+Place your `.docx` resumes in the gitignored `resumes/` folder so **Score this job** can auto-load the matching resume:
+
+- `resumes/engineering.docx` — used for jobs with `track = "engineering"`
+- `resumes/product.docx` — used for jobs with `track = "product"`
 
 ## Running the App
 
@@ -88,6 +130,47 @@ uvicorn app:app --host 127.0.0.1 --port 8000 --reload
 | `POST` | `/api/export/docx` | Accepts `{ filename_base, resume_markdown }` and returns a `.docx` download. |
 | `POST` | `/api/export/pdf` | Accepts `{ filename_base, resume_markdown }` and returns a `.pdf` download. |
 | `POST` | `/api/export/gdoc` | Accepts `{ filename_base, resume_markdown }` and returns a `_GDoc.html` download. |
+| `GET` | `/api/jobs` | Lists stored jobs newest first (`first_seen DESC`). Optional query params: `track`, `status`, `limit`. |
+| `POST` | `/api/jobs/refresh` | Refreshes all configured ATS boards in `job_feed.json`, isolates per-board errors, optionally notifies Slack before commit, and returns `{ new, errors }`. |
+| `GET` | `/api/jobs/description?key=<job_key>` | Fetches the full plain-text description from Greenhouse, Lever, or Ashby for one stored job. |
+| `PATCH` | `/api/jobs?key=<job_key>` | Updates a stored job's `status` (`new`, `shortlisted`, `applied`, `interview`, `rejected`, `skipped`) and/or `match_score` (`0`–`100`). |
+| `GET` | `/api/resumes/{track}` | Loads and extracts text from `resumes/engineering.docx` or `resumes/product.docx`. |
+
+## Scheduling the Job Feed
+
+Both scripts resolve the repository directory automatically, use `.venv`, and run `python job_feed.py` (which optionally loads `.env` so `ALERT_WEBHOOK_URL` works unattended).
+
+### Windows Task Scheduler (`run_feed.bat`)
+
+1. Open **Task Scheduler** → **Create Task…**.
+2. **General:** Name it e.g. `Resume Analyzer Job Feed`.
+3. **Triggers:** Click **New…** → choose **Daily** (or repeat every e.g. 2–4 hours under *Advanced settings → Repeat task every*).
+4. **Actions:** Click **New…** → **Start a program**:
+   - **Program/script:** `C:\Jesline\Projects\resume_analyzer_app\run_feed.bat`
+   - **Start in:** `C:\Jesline\Projects\resume_analyzer_app`
+5. Click **OK** to save. Right-click the task and choose **Run** once to verify it updates `jobs.db` without errors.
+
+### macOS / Linux (`cron` + `run_feed.sh`)
+
+Make the script executable once:
+
+```bash
+chmod +x /path/to/resume_analyzer_app/run_feed.sh
+```
+
+Then edit your crontab (`crontab -e`) and add a schedule (example: every 2 hours):
+
+```cron
+0 */2 * * * /path/to/resume_analyzer_app/run_feed.sh >> /path/to/resume_analyzer_app/job_feed.log 2>&1
+```
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+*(Uses `.venv` Python; all external ATS, Slack, and Gemini behavior is mocked — no live API keys required.)*
 
 ## Usage Notes
 

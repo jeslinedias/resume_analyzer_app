@@ -1,0 +1,15 @@
+{
+  "autonomyLevel": "semi-autonomous",
+  "reviewGate": {
+    "mode": "human-required"
+  },
+  "budget": {
+    "maxCostUsd": 3,
+    "maxStageCostUsd": 2
+  },
+  "timeout": {
+    "maxRunSeconds": 2700,
+    "maxStageSeconds": 1200
+  },
+  "maxStageAttempts": 2
+}
